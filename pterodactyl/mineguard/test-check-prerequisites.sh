@@ -60,21 +60,18 @@ EOF
 
 expect_failure missing_key 'MINEGUARD_API_KEY is required' env -u MINEGUARD_API_KEY "$CHECK"
 
-for case_name in read_only no_alias no_captcha no_ranges; do
+for case_name in read_only no_alias no_ranges; do
   write_curl_fixture "$case_name"
   case "$case_name" in
     read_only) expected='backend write permission is required' ;;
     no_alias) expected='play.vanillaland.fun is not verified' ;;
-    no_captcha) expected='CAPTCHA entitlement is required' ;;
     no_ranges) expected='authoritative egress ranges are required' ;;
   esac
-  captcha=true
-  [[ $case_name == no_captcha ]] && captcha=false
-  expect_failure "$case_name" "$expected" env MINEGUARD_API_KEY='test-secret-value' MINEGUARD_CAPTCHA_ENTITLED="$captcha" CURL_BIN="$TMP/curl" "$CHECK"
+  expect_failure "$case_name" "$expected" env MINEGUARD_API_KEY='test-secret-value' CURL_BIN="$TMP/curl" "$CHECK"
 done
 
 write_curl_fixture pass
-output=$(env MINEGUARD_API_KEY='test-secret-value' MINEGUARD_CAPTCHA_ENTITLED=true CURL_BIN="$TMP/curl" "$CHECK" 2>&1)
+output=$(env -u MINEGUARD_CAPTCHA_ENTITLED MINEGUARD_API_KEY='test-secret-value' CURL_BIN="$TMP/curl" "$CHECK" 2>&1)
 if [[ $output == *test-secret-value* ]]; then
   printf 'FAIL secret_redaction: key appeared in output\n'
   failures=$((failures + 1))

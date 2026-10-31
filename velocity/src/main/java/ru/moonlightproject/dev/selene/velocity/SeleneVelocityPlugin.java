@@ -197,13 +197,19 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 RelayServer relay = new RelayServer(
                     tls, config.relayBind(), Duration.ofSeconds(3), 64,
                     (request, fingerprint) -> relay(request, fingerprint));
+                MineGuardCoordinator mineGuard = null;
+                if (config.mineGuard().enabled()) {
+                    MineGuardState mineGuardState = new MineGuardState();
+                    MineGuardClient mineGuardClient = MineGuardClient.create(config.mineGuard(), mineGuardState);
+                    mineGuard = new MineGuardCoordinator(mineGuardClient::poll, config.mineGuard().recovery());
+                }
                 runtime = new RuntimeState(
                     config, messages, backend, admission, attacks, sessions, authenticationGrace, identities, premiumLookup,
                     premiumTrust, twoFactorRoutes, relay, fork, files.maintenance(), new ProtectionState(
                         change -> logger.info(messages.plain("protection-change",
                             VelocityMessages.literal("previous",change.previous().name()),VelocityMessages.literal("current",change.current().name()),
                             VelocityMessages.literal("source",change.source()),VelocityMessages.literal("reason",change.reason()))),
-                        () -> logger.warn(messages.plain("protection-pending"))));
+                        () -> logger.warn(messages.plain("protection-pending"))), mineGuard);
                 proxy.getChannelRegistrar().register(SESSION_CHANNEL);
                 proxy.getChannelRegistrar().register(MANAGEMENT_CHANNEL);
                 proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder("selene").plugin(this).build(),
@@ -227,6 +233,14 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                     RuntimeState active = runtime;
                     if (active != null) currentLevel(active, System.currentTimeMillis());
                 }).repeat(1, TimeUnit.SECONDS).schedule();
+                if (mineGuard != null) {
+                    MineGuardCoordinator activeMineGuard = mineGuard;
+                    activeMineGuard.poll(System.currentTimeMillis());
+                    proxy.getScheduler().buildTask(this, () -> activeMineGuard.poll(System.currentTimeMillis()))
+                        .repeat(config.mineGuard().pollInterval().toSeconds(), TimeUnit.SECONDS).schedule();
+                    logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line(
+                        "[*] mineguard » network=" + config.mineGuard().networkId() + "  captcha=Selene"));
+                }
                 refreshSnapshot();
                 proxy.getScheduler().buildTask(this, this::refreshSnapshot)
                     .repeat(30, TimeUnit.SECONDS).schedule();
@@ -917,7 +931,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 if (detected.ordinal() >= desired.ordinal()) {
                     desired = detected; source = state.fork().name(); reason = "уровень атаки ядра";
                 }
-                return state.protection().update(desired, source, reason, now);
+                return updateProtection(state, desired, source, reason, now);
             }
             if (state.config().autoAttack()) {
                 var traffic=state.config().forkEnabled()?state.fork().protectionSignals():ru.moonlightproject.dev.selene.core.ProtectionSignals.UNAVAILABLE;
@@ -933,8 +947,20 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                     desired = detected; source = "ядро"; reason = "сигнал защиты ядра";
                 }
             }
-            return state.protection().update(desired, source, reason, now);
+            return updateProtection(state, desired, source, reason, now);
         }
+    }
+
+    private AttackLevel updateProtection(RuntimeState state, AttackLevel desired, String source, String reason, long now) {
+        if (state.mineGuard() != null) {
+            AttackLevel coordinated = state.mineGuard().observeLocal(desired, now);
+            if (coordinated.ordinal() > desired.ordinal()) {
+                desired = coordinated;
+                source = "MineGuard";
+                reason = "сигнал защищённого периметра";
+            }
+        }
+        return state.protection().update(desired, source, reason, now);
     }
 
     private void protectionCommand(com.velocitypowered.api.command.SimpleCommand.Invocation invocation) {
@@ -953,6 +979,11 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             } else if (args.length == 2 && args[1].equalsIgnoreCase("status")) {
                 reply = m.component("protection-status",VelocityMessages.literal("current",state.protection().level().name()),
                     m.flag("pending",state.protection().pending()));
+                if (state.mineGuard() != null) {
+                    MineGuardCoordinator.Status status = state.mineGuard().status();
+                    reply = reply.append(Component.text(" · MineGuard: " + status.level().name()
+                        + (status.stale() ? " (stale)" : "") + " · CAPTCHA: Selene"));
+                }
             } else reply=m.component("protection-help");
             invocation.source().sendMessage(reply);
         }
@@ -1039,6 +1070,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         RelayServer relay,
         ForkCapabilities fork,
         MaintenancePolicy maintenancePolicy,
-        ProtectionState protection
+        ProtectionState protection,
+        MineGuardCoordinator mineGuard
     ) {}
 }

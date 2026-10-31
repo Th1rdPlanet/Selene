@@ -6,7 +6,6 @@ BASE=${MINEGUARD_API_BASE:-https://mineguard.pro/api/v1}
 NETWORK_ID=${MINEGUARD_NETWORK_ID:-4766}
 DOMAIN_ID=${MINEGUARD_DOMAIN_ID:-3103}
 PLAY_HOST=${MINEGUARD_PLAY_HOST:-play.vanillaland.fun}
-CAPTCHA=${MINEGUARD_CAPTCHA_ENTITLED:-}
 CURL=${CURL_BIN:-curl}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -63,11 +62,6 @@ if not (valid_subdomain and d.get("domain")==root and d.get("quota",{}).get("unl
 PY
 elif (( domain_result != 0 )); then
   echo "$PLAY_HOST is not verified" >&2
-  exit 1
-fi
-
-if [[ $CAPTCHA != true ]]; then
-  echo 'CAPTCHA entitlement is required (set MINEGUARD_CAPTCHA_ENTITLED=true only after panel confirmation)' >&2
   exit 1
 fi
 

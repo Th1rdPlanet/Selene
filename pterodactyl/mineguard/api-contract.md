@@ -13,7 +13,7 @@ Observed on 2026-10-31 against `https://mineguard.pro/api/v1` with secrets redac
 | Attack history/read signal | `GET /networks/{network_id}/attacks` |
 | Authoritative filter egress addresses | `GET https://mineguard.pro/api/filter-ips` or `/api/filter-ips/txt` |
 
-The public API documentation states that Proxy Protocol v2 is enabled in backend settings and that the filter IP feed is the authoritative firewall source. It does not expose plan entitlement or backend update field names in the unauthenticated documentation. The rollout therefore requires readback of the created backend/settings before DNS and firewall cutover. CAPTCHA must remain disabled until the panel/API confirms entitlement and the accepted field contract.
+The public API documentation states that Proxy Protocol v2 is enabled in backend settings and that the filter IP feed is the authoritative firewall source. It does not expose backend update field names in the unauthenticated documentation. The rollout therefore requires readback of the created backend/settings before DNS and firewall cutover. MineGuard CAPTCHA is intentionally disabled; Selene remains the sole CAPTCHA and authentication layer.
 
 Current identifiers:
 
