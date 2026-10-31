@@ -11,34 +11,25 @@
   "features": null,
   "tags": ["mineguard", "haproxy", "proxy"],
   "docker_images": {
+    "MineGuard HAProxy 3.2.7 (Pterodactyl STARTUP)": "localhost/mineguard-haproxy:3.2.7-pterodactyl",
     "HAProxy 3.2.7 Alpine (pinned)": "haproxy:3.2.7-alpine@sha256:3b80483d47e1c7d1fc7eb4b9104f33d9a51259769be299eb675524dca2bc8157"
   },
   "file_denylist": [],
   "startup": "haproxy -W -db -f /home/container/haproxy.cfg",
   "config": {
     "files": "{}",
-    "startup": "{\"done\": [\"Loading success\", \"New worker\"]}",
+    "startup": "{\"done\": [\"Loading success\"]}",
     "logs": "{}",
     "stop": "SIGTERM"
   },
   "scripts": {
     "installation": {
-      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nif [ ! -f haproxy.cfg ]; then\ncat > haproxy.cfg <<'EOF'\nglobal\n    log stdout format raw local0\n    maxconn 20000\n\ndefaults\n    log global\n    mode tcp\n    option tcplog\n    timeout connect \"${CONNECT_TIMEOUT}\"\n    timeout client \"${CLIENT_TIMEOUT}\"\n    timeout server \"${SERVER_TIMEOUT}\"\n\nfrontend mineguard_java\n    acl trusted_mineguard src \"${MINEGUARD_INGRESS_CIDRS[*]}\"\n    tcp-request connection reject unless trusted_mineguard\n    bind \"0.0.0.0:${SERVER_PORT}\" accept-proxy\n    default_backend velocity\n\nbackend velocity\n    mode tcp\n    option tcp-check\n    server velocity \"${BACKEND_HOST}:${BACKEND_PORT}\" check send-proxy-v2 check-send-proxy inter 2s fall 3 rise 2\nEOF\nfi\necho '[install] MineGuard HAProxy configuration ready'\n",
+      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nif [ ! -f haproxy.cfg ]; then\ncat > haproxy.cfg <<'EOF'\nglobal\n    log stdout format raw local0\n    maxconn 20000\n\ndefaults\n    log global\n    mode tcp\n    option tcplog\n    timeout connect \"${CONNECT_TIMEOUT}\"\n    timeout client \"${CLIENT_TIMEOUT}\"\n    timeout server \"${SERVER_TIMEOUT}\"\n\nfrontend mineguard_java\n    acl trusted_mineguard src -f /home/container/mineguard-ingress-ips.txt\n    tcp-request connection reject unless trusted_mineguard\n    bind \"0.0.0.0:${SERVER_PORT}\" accept-proxy\n    default_backend velocity\n\nbackend velocity\n    mode tcp\n    option tcp-check\n    server velocity \"${BACKEND_HOST}:${BACKEND_PORT}\" check send-proxy-v2 check-send-proxy inter 2s fall 3 rise 2\nEOF\nfi\nif [ ! -f mineguard-ingress-ips.txt ]; then\ncat > mineguard-ingress-ips.txt <<'IPS'\n104.167.24.91\n104.167.24.81\n91.184.251.16\n213.171.18.142\n188.127.241.200\n188.127.241.223\n213.171.18.149\n188.127.241.219\n188.127.241.224\n188.127.241.240\n185.9.145.65\n185.9.145.69\n185.9.145.91\nIPS\nfi\necho '[install] MineGuard HAProxy configuration ready'\n",
       "container": "alpine:3.22",
       "entrypoint": "ash"
     }
   },
   "variables": [
-    {
-      "name": "MineGuard ingress CIDRs",
-      "description": "Required space-separated IP addresses/CIDRs of MineGuard ingress peers, obtained and verified from MineGuard. Do not copy the backend filter egress feed here.",
-      "env_variable": "MINEGUARD_INGRESS_CIDRS",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "required|regex:/^[0-9A-Fa-f:.\\/ ]+$/",
-      "field_type": "text"
-    },
     {
       "name": "Velocity backend host",
       "description": "Private host address reachable from the HAProxy container.",
