@@ -15,6 +15,15 @@
 attack-level: "NORMAL"
 # [без ThirdVelocity] Автоматически повышать режим по коротким всплескам подключений.
 attack-auto: true
+# MineGuard control-plane integration. The key itself is read only from the
+# named environment variable and is never stored in this file.
+mineguard-enabled: false
+mineguard-api-base: "https://mineguard.pro/api/v1"
+mineguard-network-id: 4766
+mineguard-api-key-env: "MINEGUARD_API_KEY"
+mineguard-timeout-millis: 5000
+mineguard-poll-seconds: 15
+mineguard-recovery-seconds: 60
 # Размер окна наблюдения и время спокойствия перед возвратом к нижнему режиму.
 attack-window-seconds: 10
 # Сколько секунд ждать после снижения нагрузки перед снижением защиты.
