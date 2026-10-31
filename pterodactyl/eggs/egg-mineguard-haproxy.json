@@ -7,7 +7,7 @@
   "exported_at": "2026-10-31T00:00:00+00:00",
   "name": "MineGuard HAProxy",
   "author": "122aaa121@gmail.com",
-  "description": "Source-filtered MineGuard TCP ingress. Accepts Proxy Protocol v2 and forwards it to a private Velocity allocation.",
+  "description": "MineGuard TCP ingress. Requires an explicit MineGuard source CIDR allowlist before accepting Proxy Protocol v2 and forwarding it to a private Velocity allocation.",
   "features": null,
   "tags": ["mineguard", "haproxy", "proxy"],
   "docker_images": {
@@ -23,12 +23,22 @@
   },
   "scripts": {
     "installation": {
-      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nif [ ! -f haproxy.cfg ]; then\ncat > haproxy.cfg <<'EOF'\nglobal\n    log stdout format raw local0\n    maxconn 20000\n\ndefaults\n    log global\n    mode tcp\n    option tcplog\n    timeout connect ${CONNECT_TIMEOUT}\n    timeout client ${CLIENT_TIMEOUT}\n    timeout server ${SERVER_TIMEOUT}\n\nfrontend mineguard_java\n    bind 0.0.0.0:${SERVER_PORT} accept-proxy\n    default_backend velocity\n\nbackend velocity\n    mode tcp\n    option tcp-check\n    server velocity ${BACKEND_HOST}:${BACKEND_PORT} check send-proxy-v2 check-send-proxy inter 2s fall 3 rise 2\nEOF\nfi\necho '[install] MineGuard HAProxy configuration ready'\n",
+      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nif [ ! -f haproxy.cfg ]; then\ncat > haproxy.cfg <<'EOF'\nglobal\n    log stdout format raw local0\n    maxconn 20000\n\ndefaults\n    log global\n    mode tcp\n    option tcplog\n    timeout connect \"${CONNECT_TIMEOUT}\"\n    timeout client \"${CLIENT_TIMEOUT}\"\n    timeout server \"${SERVER_TIMEOUT}\"\n\nfrontend mineguard_java\n    acl trusted_mineguard src \"${MINEGUARD_INGRESS_CIDRS[*]}\"\n    tcp-request connection reject unless trusted_mineguard\n    bind \"0.0.0.0:${SERVER_PORT}\" accept-proxy\n    default_backend velocity\n\nbackend velocity\n    mode tcp\n    option tcp-check\n    server velocity \"${BACKEND_HOST}:${BACKEND_PORT}\" check send-proxy-v2 check-send-proxy inter 2s fall 3 rise 2\nEOF\nfi\necho '[install] MineGuard HAProxy configuration ready'\n",
       "container": "alpine:3.22",
       "entrypoint": "ash"
     }
   },
   "variables": [
+    {
+      "name": "MineGuard ingress CIDRs",
+      "description": "Required space-separated IP addresses/CIDRs of MineGuard ingress peers, obtained and verified from MineGuard. Do not copy the backend filter egress feed here.",
+      "env_variable": "MINEGUARD_INGRESS_CIDRS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|regex:/^[0-9A-Fa-f:.\\/ ]+$/",
+      "field_type": "text"
+    },
     {
       "name": "Velocity backend host",
       "description": "Private host address reachable from the HAProxy container.",
