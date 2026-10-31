@@ -1,0 +1,83 @@
+{
+  "_comment": "MineGuard ingress HAProxy for Pterodactyl v2",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-10-31T00:00:00+00:00",
+  "name": "MineGuard HAProxy",
+  "author": "122aaa121@gmail.com",
+  "description": "Source-filtered MineGuard TCP ingress. Accepts Proxy Protocol v2 and forwards it to a private Velocity allocation.",
+  "features": null,
+  "tags": ["mineguard", "haproxy", "proxy"],
+  "docker_images": {
+    "HAProxy 3.2.7 Alpine (pinned)": "haproxy:3.2.7-alpine@sha256:3b80483d47e1c7d1fc7eb4b9104f33d9a51259769be299eb675524dca2bc8157"
+  },
+  "file_denylist": [],
+  "startup": "haproxy -W -db -f /home/container/haproxy.cfg",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": [\"Loading success\", \"New worker\"]}",
+    "logs": "{}",
+    "stop": "SIGTERM"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nif [ ! -f haproxy.cfg ]; then\ncat > haproxy.cfg <<'EOF'\nglobal\n    log stdout format raw local0\n    maxconn 20000\n\ndefaults\n    log global\n    mode tcp\n    option tcplog\n    timeout connect ${CONNECT_TIMEOUT}\n    timeout client ${CLIENT_TIMEOUT}\n    timeout server ${SERVER_TIMEOUT}\n\nfrontend mineguard_java\n    bind 0.0.0.0:${SERVER_PORT} accept-proxy\n    default_backend velocity\n\nbackend velocity\n    mode tcp\n    option tcp-check\n    server velocity ${BACKEND_HOST}:${BACKEND_PORT} check send-proxy-v2 check-send-proxy inter 2s fall 3 rise 2\nEOF\nfi\necho '[install] MineGuard HAProxy configuration ready'\n",
+      "container": "alpine:3.22",
+      "entrypoint": "ash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Velocity backend host",
+      "description": "Private host address reachable from the HAProxy container.",
+      "env_variable": "BACKEND_HOST",
+      "default_value": "172.18.0.1",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|ip",
+      "field_type": "text"
+    },
+    {
+      "name": "Velocity backend port",
+      "description": "Private Velocity allocation port.",
+      "env_variable": "BACKEND_PORT",
+      "default_value": "25566",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer|between:1024,65535",
+      "field_type": "text"
+    },
+    {
+      "name": "Connect timeout",
+      "description": "HAProxy backend connection timeout.",
+      "env_variable": "CONNECT_TIMEOUT",
+      "default_value": "5s",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|regex:/^[1-9][0-9]*(ms|s)$/",
+      "field_type": "text"
+    },
+    {
+      "name": "Client timeout",
+      "description": "Idle client timeout.",
+      "env_variable": "CLIENT_TIMEOUT",
+      "default_value": "60s",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|regex:/^[1-9][0-9]*(ms|s|m)$/",
+      "field_type": "text"
+    },
+    {
+      "name": "Server timeout",
+      "description": "Idle Velocity timeout.",
+      "env_variable": "SERVER_TIMEOUT",
+      "default_value": "60s",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|regex:/^[1-9][0-9]*(ms|s|m)$/",
+      "field_type": "text"
+    }
+  ]
+}
