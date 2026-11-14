@@ -1,0 +1,152 @@
+{
+  "_comment": "Generic Java node for ThirdVelocity/ExoLeaf with Selene keystore secrets",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-10-31T00:00:00+00:00",
+  "name": "ThirdVelocity Proxy (Selene)",
+  "author": "122aaa121@gmail.com",
+  "description": "ThirdVelocity / Velocity proxy with Selene. Same runner as Selene Java Node, tagged as a Velocity proxy so proxy tools (mc-network) show up.",
+  "features": [
+    "java_version",
+    "pid_limit"
+  ],
+  "tags": [
+    "selene",
+    "velocity",
+    "thirdvelocity",
+    "proxy"
+  ],
+  "docker_images": {
+    "Java 25": "ghcr.io/pterodactyl/yolks:java_25",
+    "Java 21": "ghcr.io/pterodactyl/yolks:java_21"
+  },
+  "file_denylist": [],
+  "startup": "java -Xms256M -XX:MaxRAMPercentage={{MAX_RAM_PERCENT}} {{JAVA_FLAGS}} -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} {{SERVER_ARGS}}",
+  "config": {
+    "files": "{\"velocity.toml\": {\"parser\": \"file\", \"find\": {\"bind = \": \"bind = \\\"0.0.0.0:{{server.build.default.port}}\\\"\"}}}",
+    "startup": "{\"done\": [\"Done (\"]}",
+    "logs": "{}",
+    "stop": "stop"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\n# Selene Java node: optional jar download, otherwise upload the jar manually.\nset -e\ncd /mnt/server\nif [ -n \"${JAR_DOWNLOAD_URL}\" ]; then\n  echo \"[install] downloading ${SERVER_JARFILE}\"\n  curl -fsSL -o \"${SERVER_JARFILE}\" \"${JAR_DOWNLOAD_URL}\"\nfi\necho \"eula=true\" > eula.txt\necho \"[install] done\"\n",
+      "container": "ghcr.io/pterodactyl/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Server jar",
+      "description": "Jar file to run",
+      "env_variable": "SERVER_JARFILE",
+      "default_value": "thirdvelocity.jar",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+      "field_type": "text"
+    },
+    {
+      "name": "Max RAM percent",
+      "description": "Heap as percent of container memory",
+      "env_variable": "MAX_RAM_PERCENT",
+      "default_value": "80.0",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|numeric|between:10,95",
+      "field_type": "text"
+    },
+    {
+      "name": "Extra JVM flags",
+      "description": "Additional JVM flags (Aikar flags etc.)",
+      "env_variable": "JAVA_FLAGS",
+      "default_value": "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1HeapRegionSize=8M",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|max:1024",
+      "field_type": "text"
+    },
+    {
+      "name": "Server args",
+      "description": "Arguments after the jar (nogui for Paper, empty for Velocity)",
+      "env_variable": "SERVER_ARGS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|max:256",
+      "field_type": "text"
+    },
+    {
+      "name": "Jar download URL",
+      "description": "Optional URL for the installer to fetch the jar",
+      "env_variable": "JAR_DOWNLOAD_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|url",
+      "field_type": "text"
+    },
+    {
+      "name": "Selene proxy keystore password",
+      "description": "Password of plugins/selene/proxy.p12 (Velocity)",
+      "env_variable": "SELENE_PROXY_KEYSTORE_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "Selene proxy truststore password",
+      "description": "Password of plugins/selene/trust.p12 (Velocity)",
+      "env_variable": "SELENE_PROXY_TRUSTSTORE_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "Selene paper key password",
+      "description": "Password of plugins/Selene/paper-identity.p12 (auth Paper)",
+      "env_variable": "SELENE_PAPER_KEY_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "Selene paper trust password",
+      "description": "Password of plugins/Selene/proxy-trust.p12 (auth Paper)",
+      "env_variable": "SELENE_PAPER_TRUST_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "ThirdVelocity DB user",
+      "description": "storage user for ThirdVelocity (overrides storage.user in thirdvelocity/config.yml)",
+      "env_variable": "THIRDVELOCITY_DB_USER",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "ThirdVelocity DB password",
+      "description": "storage password for ThirdVelocity (overrides storage.password)",
+      "env_variable": "THIRDVELOCITY_DB_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+# SeleneMigration — плагин миграции со старого сервера AuthMe на Selene.
+# Файл-экспорт: plugins/SeleneMigration/selene-export.db — копия схемы backend'а,
+# после переезда импортируется в MariaDB как есть.
+storage:
+  file: selene-export.db
+
+# Ключ ДОЛЖЕН совпадать с SELENE_TOTP_MASTER_KEY на новом backend, иначе
+# записанные секреты там не расшифруются. Base64, ровно 32 байта.
+totp:
+  master-key: "PASTE_SELENE_TOTP_MASTER_KEY_HERE"
+  issuer: "Selene"
+  account-label: "Minecraft • {username}"
+  period-seconds: 30
+  accepted-window: 1
+  setup-seconds: 300
+  recovery-codes: 10
+
+# Перехват проверенных паролей из команд AuthMe → Argon2id → selene_accounts.
+capture:
+  enabled: true
+  verify-delay-ticks: 10
+  commands:
+    - /login
+    - /l
+    - /register
+    - /reg
+    - /changepassword
+    - /changepw
+    - /passwd
+
+messages:
+  players-only: "&cТолько для игроков."
+  help: "&e/s2fa setup &7— подключить 2FA • &e/s2fa status &7— статус • &e/s2fa remove <код> &7— отключить."
+  authme-login-first: "&cСначала войдите через /login."
+  status-enabled: "&a2FA включена — аккаунт будет защищён после переезда."
+  status-disabled: "&7Двухфакторная защита не подключена. Включить: &e/s2fa setup"
+  already-enabled: "&e2FA уже включена. Отключить: &f/s2fa remove <код>"
+  setup-instructions:
+    - "&aШаг 1 &7— отсканируйте QR-код на выданной карте приложением"
+    - "&7(Google Authenticator, Aegis, 2FAS) или введите ключ вручную:"
+    - "&e{secret}"
+    - "&aШаг 2 &7— подтвердите кодом: &f/s2fa confirm <код>"
+  qr-given: "&7QR-код выдан картой. Держите её в руке и наведите камеру."
+  qr-failed: "&cНе удалось выдать карту — введите ключ вручную."
+  confirm-usage: "&eИспользование: /s2fa confirm <код из приложения>"
+  remove-usage: "&eИспользование: /s2fa remove <код или recovery-код>"
+  no-pending: "&cНастройка не начата. Сначала: &f/s2fa setup"
+  setup-expired: "&cВремя настройки истекло, начните заново: &f/s2fa setup"
+  code-invalid: "&cНеверный код."
+  enabled: "&a2FA включена. Сохраните recovery-коды — они показываются один раз:"
+  recovery-header:
+    - "&7Если потеряете телефон — любой код ниже откроет доступ (одноразовый):"
+  recovery-code: "  &f{code}"
+  disabled: "&a2FA отключена."
+  not-enabled: "&c2FA не включена."
+  error: "&cВнутренняя ошибка, сообщите администрации."

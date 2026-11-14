@@ -1,0 +1,1 @@
+{"name":"selene/bridge","type":"azuriom-plugin","autoload":{"psr-4":{"Azuriom\\Plugin\\Selene\\":"src/"}}}

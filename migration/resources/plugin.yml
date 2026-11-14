@@ -1,0 +1,17 @@
+name: SeleneMigration
+version: 0.1.0
+main: ru.moonlightproject.dev.selene.migration.SeleneMigrationPlugin
+api-version: '1.21'
+author: ~VicTim~
+description: Exports AuthMe-compatible accounts as Selene accounts (Argon2id + TOTP) for the new backend.
+softdepend: [AuthMe]
+commands:
+  selene2fa:
+    description: Enroll or manage Selene two-factor authentication for the server migration.
+    aliases: [s2fa, stotp]
+    usage: /selene2fa <setup|confirm|status|remove> [code]
+    permission: selenemigration.2fa
+permissions:
+  selenemigration.2fa:
+    description: Allows enrolling Selene 2FA for the migration.
+    default: true

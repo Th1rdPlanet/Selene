@@ -1,0 +1,66 @@
+{
+  "_comment": "Selene backend (Rust, MoonLightBridge mTLS) for Pterodactyl v2",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-10-31T00:00:00+00:00",
+  "name": "Selene Backend",
+  "author": "122aaa121@gmail.com",
+  "description": "Rust authentication backend for Selene (Velocity/Paper). Listens on the primary allocation with mTLS. Needs a static selene-backend binary, config.toml and tls/ files.",
+  "features": null,
+  "tags": [
+    "selene",
+    "backend"
+  ],
+  "docker_images": {
+    "Debian": "ghcr.io/pterodactyl/yolks:debian"
+  },
+  "file_denylist": [],
+  "startup": "bash start.sh",
+  "config": {
+    "files": "{\"config.toml\": {\"parser\": \"file\", \"find\": {\"listen = \": \"listen = \\\"0.0.0.0:{{server.build.default.port}}\\\"\"}}}",
+    "startup": "{\"done\": [\"listening \", \"\\u0441\\u043b\\u0443\\u0448\\u0430\\u0435\\u043c \"]}",
+    "logs": "{}",
+    "stop": "stop"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\n# Selene backend installer. Binary: BACKEND_DOWNLOAD_URL or uploaded manually as ./selene-backend\nset -e\ncd /mnt/server\nmkdir -p tls\nif [ -n \"${BACKEND_DOWNLOAD_URL}\" ]; then\n  echo \"[install] downloading selene-backend\"\n  curl -fsSL -o selene-backend \"${BACKEND_DOWNLOAD_URL}\"\nfi\n[ -f selene-backend ] && chmod +x selene-backend || echo \"[install] upload selene-backend (static linux x86_64 binary) into the server root\"\ncat > start.sh <<'STARTEOF'\n#!/bin/bash\n# Runs selene-backend in the background and reads the panel console in the\n# foreground, so \"stop\" ends it cleanly. The console is a TTY: strip the CR.\n./selene-backend config.toml &\nPID=$!\ntrap 'kill -TERM \"$PID\" 2>/dev/null' TERM INT\nwhile kill -0 \"$PID\" 2>/dev/null; do\n  if read -r -t 1 line; then\n    line=\"${line%$'\\r'}\"\n    case \"$line\" in stop|end|exit) kill -TERM \"$PID\" ;; esac\n  elif [ $? -le 128 ]; then\n    sleep 1   # stdin closed, keep waiting for the backend\n  fi\ndone\nwait \"$PID\"\nSTARTEOF\nchmod +x start.sh\nif [ ! -f config.toml ]; then\ncat > config.toml <<'EOF'\n# Selene backend. listen is rewritten by the panel from the primary allocation.\nlisten = \"0.0.0.0:38191\"\ndatabase_url_env = \"SELENE_DATABASE_URL\"\ncertificate = \"tls/server.pem\"\nprivate_key = \"tls/server-key.pem\"\nclient_ca = \"tls/frontend-ca.pem\"\ndevelopment_plaintext = false\nadmin_concurrency = 4\nadmin_page_size = 50\n\n[policy]\nsession_capacity = 1000\npending_seconds = 180\nauthenticated_seconds = 86400\ncaptcha_seconds = 60\nmax_attempts = 3\ntrust_qualify_seconds = 600\ntrust_ttl_seconds = 604800\npassword_workers = 2\ntombstone_capacity = 2000\n\n[totp]\nenabled = true\nmaster_key_env = \"SELENE_TOTP_MASTER_KEY\"\nissuer = \"Selene\"\naccount_label = \"Minecraft • {username}\"\nperiod_seconds = 30\naccepted_window = 1\nsetup_seconds = 300\nmax_attempts = 3\nrecovery_codes = 10\npremium_trust_seconds = 2592000\nsnapshot_capacity = 4096\n\n[telemetry]\notel = false\nprometheus = false\nEOF\nfi\necho \"[install] done. Put tls/server.pem, tls/server-key.pem, tls/frontend-ca.pem before start.\"\n",
+      "container": "ghcr.io/pterodactyl/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Database URL",
+      "description": "sqlx URL: mysql://user:pass@host:3306/db, postgres://... or sqlite://selene.db?mode=rwc",
+      "env_variable": "SELENE_DATABASE_URL",
+      "default_value": "sqlite://selene.db?mode=rwc",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "required|string|max:512",
+      "field_type": "text"
+    },
+    {
+      "name": "TOTP master key",
+      "description": "Exactly 32 random bytes, Base64 (openssl rand -base64 32). Never change after first start.",
+      "env_variable": "SELENE_TOTP_MASTER_KEY",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": false,
+      "rules": "required|string|size:44",
+      "field_type": "text"
+    },
+    {
+      "name": "Backend download URL",
+      "description": "Optional URL of the static selene-backend binary, used by the installer.",
+      "env_variable": "BACKEND_DOWNLOAD_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|url",
+      "field_type": "text"
+    }
+  ]
+}

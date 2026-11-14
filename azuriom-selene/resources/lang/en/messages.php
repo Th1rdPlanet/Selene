@@ -1,0 +1,25 @@
+<?php
+
+return [
+    'login_title' => 'Sign in with game account',
+    'login_hint' => 'Use your in-game nickname and password.',
+    'login_submit' => 'Sign in',
+    'totp_title' => 'Two-factor authentication',
+    'totp_hint' => 'Enter the 6-digit code from your app or a recovery code.',
+    'totp_submit' => 'Confirm',
+    'link_title' => 'Link game account',
+    'link_hint' => 'Link your game-server account to this website account.',
+    'link_submit' => 'Link',
+    'unlink' => 'Unlink',
+    'linked_as' => 'Linked game account: :name',
+    'link_done' => 'Account linked.',
+    'unlink_done' => 'Link removed.',
+    'mc_name' => 'Game nickname',
+    'mc_password' => 'Game password',
+    'code' => '2FA code or recovery code',
+    'code_optional' => '2FA code (if enabled)',
+    'invalid_credentials' => 'Invalid nickname or password.',
+    'invalid_totp' => 'Invalid code.',
+    'invalid_recovery' => 'Invalid recovery code.',
+    'already_linked' => 'This game account is already linked to another user.',
+];

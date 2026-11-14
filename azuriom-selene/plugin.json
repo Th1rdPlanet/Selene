@@ -1,0 +1,12 @@
+{
+    "id": "selene",
+    "name": "Selene Bridge",
+    "description": "Login and registration with game-server (Selene) credentials, including game-side TOTP.",
+    "version": "0.1.0",
+    "authors": ["~VicTim~"],
+    "azuriom_api": "1.0.0",
+    "providers": [
+        "\\Azuriom\\Plugin\\Selene\\Providers\\SeleneServiceProvider",
+        "\\Azuriom\\Plugin\\Selene\\Providers\\RouteServiceProvider"
+    ]
+}
