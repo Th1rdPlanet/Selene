@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
-record VelocityConfiguration(VelocityConfig config, LanguageCatalog languages, MaintenancePolicy maintenance, boolean banner) {
+record VelocityConfiguration(VelocityConfig config, LanguageCatalog languages, MaintenancePolicy maintenance, boolean banner, boolean status) {
     static VelocityConfiguration load(Path directory) throws IOException {
         Files.createDirectories(directory);
         Path legacy=directory.resolve("velocity.properties");
@@ -69,11 +69,12 @@ record VelocityConfiguration(VelocityConfig config, LanguageCatalog languages, M
         String language=merged.remove("language-default");
         boolean detect=bool(merged.remove("language-auto-detect"),"language-auto-detect");
         boolean banner=bool(merged.remove("console-banner"),"console-banner");
+        boolean status=bool(merged.remove("console-status"),"console-status");
         LanguageCatalog catalog=LanguageCatalog.load(directory.resolve("languages"),language,detect,builtIn);
         Properties values=new Properties();values.putAll(merged);
         catalog.templates(language).forEach((key,value)->values.setProperty("message."+key,value));
         return new VelocityConfiguration(VelocityConfig.parse(values,directory.toAbsolutePath()),catalog,
-            MaintenancePolicy.parse(java.util.Objects.requireNonNull(maintenanceValues)),banner);
+            MaintenancePolicy.parse(java.util.Objects.requireNonNull(maintenanceValues)),banner,status);
     }
     private static String normalProfileCaptcha(String source,String value) {
         if(!Set.of("true","false").contains(value.toLowerCase(Locale.ROOT)))

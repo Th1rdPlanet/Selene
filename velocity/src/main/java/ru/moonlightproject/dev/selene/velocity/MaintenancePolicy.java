@@ -41,6 +41,11 @@ record MaintenancePolicy(
         return result;
     }
 
+    MaintenancePolicy withRequireTrustedIp(boolean value) {
+        return new MaintenancePolicy(value, requirePremium, enableCaptcha, verifyCaptcha,
+            enablePassword, verifyPassword, enableTotp, verifyTotp, elevateSeleneCommands);
+    }
+
     private static boolean bool(Map<String,String> values,String key) {
         String value=values.get(key);
         if (!"true".equals(value) && !"false".equals(value))

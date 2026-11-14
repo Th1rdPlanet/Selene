@@ -13,7 +13,8 @@ record MineGuardConfig(
     String apiKey,
     Duration timeout,
     Duration pollInterval,
-    Duration recovery
+    Duration recovery,
+    boolean logNodes
 ) {
     static MineGuardConfig parse(Properties properties, Map<String, String> environment) {
         boolean enabled = Boolean.parseBoolean(properties.getProperty("mineguard-enabled", "false"));
@@ -28,13 +29,14 @@ record MineGuardConfig(
         return new MineGuardConfig(enabled, trimSlash(base), network, keyEnvironment, key,
             Duration.ofMillis(positiveLong(properties.getProperty("mineguard-timeout-millis", "5000"), "mineguard-timeout-millis")),
             Duration.ofSeconds(positiveLong(properties.getProperty("mineguard-poll-seconds", "15"), "mineguard-poll-seconds")),
-            Duration.ofSeconds(positiveLong(properties.getProperty("mineguard-recovery-seconds", "60"), "mineguard-recovery-seconds")));
+            Duration.ofSeconds(positiveLong(properties.getProperty("mineguard-recovery-seconds", "60"), "mineguard-recovery-seconds")),
+            Boolean.parseBoolean(properties.getProperty("mineguard-log-nodes", "true")));
     }
 
     @Override public String toString() {
         return "MineGuardConfig[enabled=" + enabled + ", apiBase=" + apiBase + ", networkId=" + networkId
             + ", apiKeyEnvironment=" + apiKeyEnvironment + ", apiKey=[REDACTED], timeout=" + timeout
-            + ", pollInterval=" + pollInterval + ", recovery=" + recovery + "]";
+            + ", pollInterval=" + pollInterval + ", recovery=" + recovery + ", logNodes=" + logNodes + "]";
     }
 
     private static String trimSlash(String value) { return value.endsWith("/") ? value.substring(0, value.length() - 1) : value; }

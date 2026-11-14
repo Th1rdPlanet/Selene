@@ -14,7 +14,7 @@ final class PaperConfigValidator {
    if(path.equals("auth-location")||path.startsWith("auth-location."))throw new IllegalArgumentException("Legacy Paper setting "+path+" is no longer supported; replace it with limbo.* settings");
    String root=path.split("\\.",2)[0];if(!ROOTS.contains(root))throw new IllegalArgumentException("Unknown Paper setting: "+path);
   }
-  bool(values,"language.auto-detect",true);bool(values,"console.banner",true);
+  bool(values,"language.auto-detect",true);bool(values,"console.banner",true);bool(values,"console.maintenance-status",true);bool(values,"console.status",true);
   String role=requiredText(values,"role");String nodeId=requiredText(values,"node-id");if(!nodeId.matches("[A-Za-z0-9_.-]{1,64}"))throw new IllegalArgumentException("node-id is invalid");
   if(role.equals("NETWORK_NODE"))return new Settings(false,false);
   requiredText(values,"packet-events-mode");requiredText(values,"stage");String captchaView=requiredText(values,"captcha-view").toUpperCase(java.util.Locale.ROOT);if(!Set.of("MAP","DIALOG_FONT","INTERACTIVE").contains(captchaView))throw new IllegalArgumentException("captcha-view must be MAP, DIALOG_FONT or INTERACTIVE");

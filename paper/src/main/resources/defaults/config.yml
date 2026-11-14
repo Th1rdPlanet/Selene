@@ -27,3 +27,8 @@ language:
 console:
   # Показывать компактный логотип и сведения о сборке при запуске.
   banner: true
+  # Логировать обмен maintenance-сообщениями с прокси (whitelist-ревизии, state).
+  maintenance-status: true
+  # Писать информационные статус-строки (init/ready/connection/shield/pack).
+  # false оставляет только предупреждения и ошибки.
+  status: true

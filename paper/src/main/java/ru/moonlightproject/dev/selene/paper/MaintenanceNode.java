@@ -11,8 +11,11 @@ final class MaintenanceNode{
  }
  synchronized boolean publish(List<MaintenanceMessage.Entry> entries){String next=WhitelistSnapshot.fingerprint(entries);if(next.equals(fingerprint))return false;
   byte[] message=MaintenanceCodec.encode(new MaintenanceMessage.Whitelist(nodeId,snapshotRevision+1,entries));if(!sender.test(message))return false;
-  fingerprint=next;snapshotRevision++;if(enabled)logger.accept("maintenance whitelist node="+nodeId+" revision="+snapshotRevision+" entries="+entries.size());return true;}
- synchronized boolean accept(MaintenanceMessage.State state){if(state.revision()<=revision)return false;revision=state.revision();enabled=state.enabled();policy=state.policy();
+  fingerprint=next;snapshotRevision++;logger.accept("maintenance whitelist node="+nodeId+" revision="+snapshotRevision+" entries="+entries.size()+" enabled="+enabled);return true;}
+ synchronized boolean accept(MaintenanceMessage.State state){
+  // A repeated state means the proxy restarted or lost our ack: confirm it again and resend the whitelist.
+  if(state.revision()==revision){fingerprint="";sender.test(MaintenanceCodec.encode(new MaintenanceMessage.Ack(nodeId,revision)));return false;}
+  if(state.revision()<revision)return false;fingerprint="";revision=state.revision();enabled=state.enabled();policy=state.policy();
   logger.accept("maintenance state node="+nodeId+" enabled="+enabled+" revision="+revision+" actor="+state.actor()+" reason="+state.reason());
   sender.test(MaintenanceCodec.encode(new MaintenanceMessage.Ack(nodeId,revision)));return true;}
  synchronized boolean debugLogging(){return enabled;}

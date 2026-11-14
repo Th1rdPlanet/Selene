@@ -49,6 +49,6 @@ class MineGuardClientTest {
 
     private MineGuardConfig httpConfig() {
         return new MineGuardConfig(true, "http://127.0.0.1:" + server.getAddress().getPort(), 4766,
-            "MINEGUARD_API_KEY", "test-token", Duration.ofSeconds(2), Duration.ofSeconds(15), Duration.ofSeconds(60));
+            "MINEGUARD_API_KEY", "test-token", Duration.ofSeconds(2), Duration.ofSeconds(15), Duration.ofSeconds(60), true);
     }
 }

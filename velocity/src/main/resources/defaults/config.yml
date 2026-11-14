@@ -23,3 +23,6 @@ language-default: en
 language-auto-detect: true
 # Показывать компактный логотип при запуске.
 console-banner: true
+# Писать информационные статус-строки в консоль (init/ready/telemetry/protection).
+# false оставляет только предупреждения и ошибки.
+console-status: true

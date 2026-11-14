@@ -24,6 +24,8 @@ mineguard-api-key-env: "MINEGUARD_API_KEY"
 mineguard-timeout-millis: 5000
 mineguard-poll-seconds: 15
 mineguard-recovery-seconds: 60
+# Логировать в консоль приём whitelist/ack от нод и сводку топологии MineGuard.
+mineguard-log-nodes: true
 # Размер окна наблюдения и время спокойствия перед возвратом к нижнему режиму.
 attack-window-seconds: 10
 # Сколько секунд ждать после снижения нагрузки перед снижением защиты.

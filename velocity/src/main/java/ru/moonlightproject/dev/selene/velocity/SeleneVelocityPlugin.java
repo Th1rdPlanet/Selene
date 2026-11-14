@@ -65,6 +65,8 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         MinecraftChannelIdentifier.create("selene", "session");
     private static final MinecraftChannelIdentifier MANAGEMENT_CHANNEL =
         MinecraftChannelIdentifier.create("selene", "management");
+    /** Tells the auth server that an authenticated player only waits there; see the Paper ParkRequest. */
+    private static final byte[] PARK_MESSAGE = {'S', 'P', 'A', 'R', 'K'};
     private final ProxyServer proxy;
     private final Logger logger;
     private final Path dataDirectory;
@@ -79,6 +81,8 @@ public final class SeleneVelocityPlugin implements SeleneApi {
     /** name|ip of licence claims that were sent to Mojang; still present means the attempt failed. */
     private final Map<String, Long> licenceClaims = new ConcurrentHashMap<>();
     private final Map<String, Long> maintenanceAdmissions = new ConcurrentHashMap<>();
+    /** Authenticated players held on the auth server, mapped to the server they wait for. */
+    private final Map<UUID, String> parkedPlayers = new ConcurrentHashMap<>();
     private final Set<UUID> acknowledgedSessionTokens = ConcurrentHashMap.newKeySet();
     private final Map<String, String> lastServers = new ConcurrentHashMap<>();
     private volatile Set<String> premiumNames = Set.of();
@@ -92,14 +96,137 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         this.proxy = proxy;
         this.logger = logger;
         this.dataDirectory = dataDirectory;
+        loadProxyWhitelist();
         this.maintenance = new MaintenanceController(System::currentTimeMillis, state -> {
             logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[!] maintenance » enabled:{}  revision:{}  actor:{}  reason:{}"),
                 state.enabled(), state.revision(), state.actor(), state.reason());
+            saveMaintenanceState(state);
             broadcastMaintenance(state);
         });
+        loadMaintenanceState();
+    }
+
+    /**
+     * Keeps maintenance across proxy restarts. Without a saved file the revision starts from the
+     * current time, so it is always above whatever a Paper node remembers from an earlier run.
+     */
+    private void loadMaintenanceState() {
+        java.nio.file.Path file = dataDirectory.resolve("maintenance-state.properties");
+        java.util.Properties saved = new java.util.Properties();
+        try {
+            if (java.nio.file.Files.exists(file)) {
+                try (var reader = java.nio.file.Files.newBufferedReader(file)) { saved.load(reader); }
+            }
+        } catch (java.io.IOException | IllegalArgumentException error) {
+            logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] maintenance » state load failed: {}"), error.getMessage());
+            saved.clear();
+        }
+        long floor = System.currentTimeMillis() / 1000;
+        try {
+            long revision = Math.max(floor, Long.parseLong(saved.getProperty("revision", "0")));
+            java.time.Instant changedAt = java.time.Instant.ofEpochMilli(Long.parseLong(saved.getProperty("changed-at", "0")));
+            maintenance.restore(Boolean.parseBoolean(saved.getProperty("enabled", "false")), revision, changedAt,
+                saved.getProperty("actor", ""), saved.getProperty("reason", ""));
+        } catch (NumberFormatException malformed) {
+            maintenance.restore(false, floor, java.time.Instant.EPOCH, "", "");
+        }
+        MaintenanceState state = maintenance.maintenance();
+        statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] maintenance » restored enabled:{}  revision:{}"),
+            state.enabled(), state.revision());
+    }
+
+    private void saveMaintenanceState(MaintenanceState state) {
+        java.util.Properties out = new java.util.Properties();
+        out.setProperty("enabled", Boolean.toString(state.enabled()));
+        out.setProperty("revision", Long.toString(state.revision()));
+        out.setProperty("changed-at", Long.toString(state.changedAt().toEpochMilli()));
+        out.setProperty("actor", state.actor());
+        out.setProperty("reason", state.reason());
+        try {
+            java.io.StringWriter text = new java.io.StringWriter();
+            out.store(text, "Selene maintenance state");
+            java.nio.file.Files.createDirectories(dataDirectory);
+            ru.moonlightproject.dev.selene.core.ConfigFiles.writeAtomic(dataDirectory.resolve("maintenance-state.properties"), text.toString());
+        } catch (java.io.IOException error) {
+            logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] maintenance » state save failed: {}"), error.getMessage());
+        }
     }
 
     @Override public MaintenanceState maintenance() { return maintenance.maintenance(); }
+
+    @Override public boolean park(Player player, String targetServer) {
+        RuntimeState state = runtime;
+        if (state == null || targetServer == null || targetServer.equals(state.config().authServer())
+            || !isAuthenticated(player)) return false;
+        parkedPlayers.put(player.getUniqueId(), targetServer);
+        return true;
+    }
+
+    @Override public Optional<String> parkedTarget(Player player) {
+        return Optional.ofNullable(parkedPlayers.get(player.getUniqueId()));
+    }
+
+    @Override public void unpark(Player player) { parkedPlayers.remove(player.getUniqueId()); }
+
+    @Override public java.util.Set<String> maintenanceWhitelist() { return maintenanceWhitelists.union(); }
+
+    @Override public java.util.Set<String> proxyWhitelist() { return maintenanceWhitelists.proxyNames(); }
+
+    @Override public synchronized boolean setWhitelisted(String name, boolean whitelisted) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{3,16}")) return false;
+        java.util.Set<String> next = new java.util.TreeSet<>(maintenanceWhitelists.proxyNames());
+        boolean changed = whitelisted ? next.add(name.toLowerCase(Locale.ROOT)) : next.remove(name.toLowerCase(Locale.ROOT));
+        if (!changed) return false;
+        try {
+            java.nio.file.Files.createDirectories(dataDirectory);
+            java.nio.file.Files.write(dataDirectory.resolve("maintenance-whitelist.txt"), next);
+        } catch (java.io.IOException error) {
+            logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] maintenance » whitelist save failed: {}"), error.getMessage());
+            return false;
+        }
+        maintenanceWhitelists.replaceProxy(next);
+        return true;
+    }
+
+    @Override public boolean requireTrustedIp() {
+        RuntimeState state = runtime;
+        return state != null && state.maintenancePolicy().requireTrustedIp();
+    }
+
+    @Override public synchronized boolean setRequireTrustedIp(boolean required) {
+        RuntimeState state = runtime;
+        if (state == null) return false;
+        if (state.maintenancePolicy().requireTrustedIp() == required) return true;
+        java.nio.file.Path file = dataDirectory.resolve("maintenance.yml");
+        try {
+            String source = java.nio.file.Files.readString(file);
+            java.util.regex.Matcher line = java.util.regex.Pattern.compile("(?m)^require-trusted-ip:.*$").matcher(source);
+            if (!line.find()) throw new java.io.IOException("require-trusted-ip is missing in maintenance.yml");
+            ru.moonlightproject.dev.selene.core.ConfigFiles.writeAtomic(file, line.replaceFirst("require-trusted-ip: " + required));
+        } catch (java.io.IOException error) {
+            logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] maintenance » trusted-ip save failed: {}"), error.getMessage());
+            return false;
+        }
+        runtime = state.withMaintenancePolicy(state.maintenancePolicy().withRequireTrustedIp(required));
+        logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[!] maintenance » require-trusted-ip:{}"), required);
+        broadcastMaintenance(maintenance.maintenance());
+        return true;
+    }
+
+    private void loadProxyWhitelist() {
+        java.nio.file.Path file = dataDirectory.resolve("maintenance-whitelist.txt");
+        try {
+            if (java.nio.file.Files.exists(file)) maintenanceWhitelists.replaceProxy(java.nio.file.Files.readAllLines(file).stream()
+                .map(String::strip).filter(line -> line.matches("[A-Za-z0-9_]{3,16}")).toList());
+        } catch (java.io.IOException error) {
+            logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] maintenance » whitelist load failed: {}"), error.getMessage());
+        }
+    }
+
+    @Override public Optional<String> authServer() {
+        RuntimeState state = runtime;
+        return state == null ? Optional.empty() : Optional.of(state.config().authServer());
+    }
 
     private java.util.concurrent.CompletableFuture<ru.moonlightproject.dev.selene.core.AdminReply> adminCall(String op, String name) {
         RuntimeState state = runtime;
@@ -147,18 +274,19 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 VelocityConfiguration files = VelocityConfiguration.load(dataDirectory);
                 VelocityConfig config = files.config();
                 VelocityMessages messages = new VelocityMessages(files.languages());
+                statusLogging = files.status();
                 if(files.banner())for(String line:ru.moonlightproject.dev.selene.core.StartupBanner.lines("0.1.0-dev", "Velocity"))logger.info(line);
-                logger.info(messages.plain("console-starting"));
+                statusLine(messages.plain("console-starting"));
                 ForkCapabilities fork = findForkCapabilities();
                 if (config.forkRequired() && !fork.supportsEarlyAdmission()) {
                     throw new IllegalStateException("fork-enabled requires a compatible Selene fork API provider");
                 }
                 if (config.forkEnabled() && fork.supportsEarlyAdmission()) {
-                    logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] core     » " + fork.name()));
+                    statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] core     » " + fork.name()));
                     if (fork.ownsAttackDetection()) {
-                        logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[~] owners   » attack/limits/ip=" + fork.name() + "  captcha/password/2fa=Selene"));
-                        logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[~] signals  » auth failures/pending ──▶ " + fork.name()));
-                        logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[-] skip     » attack.yml: attack-auto attack-window/recovery"
+                        statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[~] owners   » attack/limits/ip=" + fork.name() + "  captcha/password/2fa=Selene"));
+                        statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[~] signals  » auth failures/pending ──▶ " + fork.name()));
+                        statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[-] skip     » attack.yml: attack-auto attack-window/recovery"
                             + " attack-*, suspicious-ip-*, failure-*, pending-sessions-*, outbound-*, per-ip-limit, per-ip-window-seconds"));
                     }
                 }
@@ -170,7 +298,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 if (config.otelEnabled()) {
                     tracing = VelocityTracing.start(config.otlpEndpoint(), config.otelServiceName());
                     backend.scope(tracing);
-                    logger.info(messages.plain("console-otel-enabled",
+                    statusLine(messages.plain("console-otel-enabled",
                         VelocityMessages.literal("endpoint", config.otlpEndpoint()),
                         VelocityMessages.literal("service", config.otelServiceName())));
                 }
@@ -206,7 +334,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 runtime = new RuntimeState(
                     config, messages, backend, admission, attacks, sessions, authenticationGrace, identities, premiumLookup,
                     premiumTrust, twoFactorRoutes, relay, fork, files.maintenance(), new ProtectionState(
-                        change -> logger.info(messages.plain("protection-change",
+                        change -> statusLine(messages.plain("protection-change",
                             VelocityMessages.literal("previous",change.previous().name()),VelocityMessages.literal("current",change.current().name()),
                             VelocityMessages.literal("source",change.source()),VelocityMessages.literal("reason",change.reason()))),
                         () -> logger.warn(messages.plain("protection-pending"))), mineGuard);
@@ -227,7 +355,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 currentLevel(runtime, System.currentTimeMillis());
                 if (config.prometheusEnabled()) {
                     prometheus = new PrometheusExporter(config.prometheusBind(), this::renderMetrics);
-                    logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] prom     » http://" + config.prometheusBind() + "/metrics"));
+                    statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] prom     » http://" + config.prometheusBind() + "/metrics"));
                 }
                 proxy.getScheduler().buildTask(this, () -> {
                     RuntimeState active = runtime;
@@ -238,13 +366,13 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                     activeMineGuard.poll(System.currentTimeMillis());
                     proxy.getScheduler().buildTask(this, () -> activeMineGuard.poll(System.currentTimeMillis()))
                         .repeat(config.mineGuard().pollInterval().toSeconds(), TimeUnit.SECONDS).schedule();
-                    logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line(
+                    statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line(
                         "[*] mineguard » network=" + config.mineGuard().networkId() + "  captcha=Selene"));
                 }
                 refreshSnapshot();
                 proxy.getScheduler().buildTask(this, this::refreshSnapshot)
                     .repeat(30, TimeUnit.SECONDS).schedule();
-                logger.info(messages.plain("console-ready",VelocityMessages.literal("auth",config.authServer()),VelocityMessages.literal("target",config.defaultServer()),VelocityMessages.literal("current",runtime.protection().level().name())));
+                statusLine(messages.plain("console-ready",VelocityMessages.literal("auth",config.authServer()),VelocityMessages.literal("target",config.defaultServer()),VelocityMessages.literal("current",runtime.protection().level().name())));
             } catch (Exception error) {
                 String reason=error.getMessage()==null?error.getClass().getSimpleName():error.getMessage();
                 logger.error(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[x] init     » startup aborted: {}  proxy:shutdown"),reason);
@@ -363,7 +491,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         if (failed != null && failed > now) {
             // The last online handshake from this address failed: an offline launcher that copies
             // the real UUID. Let it in with a password this time instead of failing again.
-            logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] premium  » player:{}  licence claim failed last time, password login"),
+            statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] premium  » player:{}  licence claim failed last time, password login"),
                 username.replaceAll("[^A-Za-z0-9_]", "?"));
             return CompletableFuture.completedFuture(false);
         }
@@ -476,7 +604,8 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         boolean loggedIn = isAuthenticated(event.getPlayer());
         boolean managing = state.identities().get(event.getPlayer()).flatMap(state.twoFactorRoutes()::get).isPresent();
         String target = event.getOriginalServer().getServerInfo().getName();
-        if (!AuthenticationRoute.mayConnect(loggedIn,managing,target,state.config().authServer())) {
+        boolean parked = parkedPlayers.containsKey(event.getPlayer().getUniqueId());
+        if (!AuthenticationRoute.mayConnect(loggedIn,managing||parked,target,state.config().authServer())) {
             event.getPlayer().sendMessage(text(event.getPlayer(),loggedIn?"auth-already-done":"auth-required"));
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
         }
@@ -489,6 +618,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         String server = event.getServer().getServerInfo().getName();
         if (server.equals(state.config().authServer()) && !isAuthenticated(event.getPlayer())) return;
         if (!isAuthenticated(event.getPlayer())) return;
+        if (!server.equals(state.config().authServer())) parkedPlayers.remove(event.getPlayer().getUniqueId());
         if (!server.equals(state.config().authServer()) && lastServers.size() < state.config().sessionCapacity()) {
             lastServers.put(event.getPlayer().getUsername().toLowerCase(Locale.ROOT), server);
         }
@@ -498,8 +628,19 @@ public final class SeleneVelocityPlugin implements SeleneApi {
     public void postConnected(ServerPostConnectEvent event) {
         RuntimeState state = runtime;
         if (state == null) return;
+        event.getPlayer().getCurrentServer().ifPresent(connection -> {
+            if (!Long.valueOf(maintenance.maintenance().revision())
+                .equals(maintenanceAcknowledgements.get(connection.getServerInfo().getName())))
+                sendMaintenance(connection.getServer(), maintenance.maintenance());
+        });
         event.getPlayer().getCurrentServer()
             .filter(connection -> connection.getServerInfo().getName().equals(state.config().authServer()))
+            .filter(connection -> {
+                // A player parked after the login has no new auth flow, only a waiting room.
+                if (!parkedPlayers.containsKey(event.getPlayer().getUniqueId())) return true;
+                connection.sendPluginMessage(MANAGEMENT_CHANNEL, PARK_MESSAGE.clone());
+                return false;
+            })
             .ifPresent(connection -> state.identities().get(event.getPlayer())
                 .flatMap(state.sessions()::get)
                 .ifPresent(session -> {
@@ -539,6 +680,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
 
     @Subscribe
     public void disconnect(DisconnectEvent event) {
+        parkedPlayers.remove(event.getPlayer().getUniqueId());
         RuntimeState state = runtime;
         if (state == null) return;
         Optional<UUID> connection = state.identities().get(event.getPlayer());
@@ -633,8 +775,18 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             state.backend().call(boundRequest("premium_trust", session, "", ""))
                 .exceptionally(error -> null);
         }
-        proxy.getServer(destinationFor(player, state.config()))
-            .ifPresent(server -> player.createConnectionRequest(server).fireAndForget());
+        handOff(player, destinationFor(player, state.config()));
+    }
+
+    /** Sends the player to a gameplay server and parks them on auth when it is unavailable. */
+    private void handOff(Player player, String destination) {
+        proxy.getServer(destination).ifPresent(server -> player.createConnectionRequest(server).connect()
+            .whenComplete((result, error) -> {
+                if (player.isActive() && (error != null || result == null || !result.isSuccessful())
+                    && player.getCurrentServer().map(current -> !current.getServerInfo().getName().equals(destination)).orElse(true)) {
+                    park(player, destination);
+                }
+            }));
     }
 
     private void finishPremiumUpgrade(RuntimeState state, Player player, ConnectionSessions.Session session) {
@@ -642,7 +794,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         state.backend().call(boundRequest("premium_enable", session, "", "")).whenComplete((reply, error) -> {
             boolean enabled = error == null && reply != null && reply.status().equals("PREMIUM_ENABLED");
             if (enabled) premiumNames = withName(premiumNames, name, true);
-            logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line(enabled
+            statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line(enabled
                 ? "[+] premium  » player:{}  licence verified, account is premium now"
                 : "[-] premium  » player:{}  licence verified, switch failed: {}"),
                 player.getUsername(), enabled ? "" : error != null ? error.getMessage() : reply.status());
@@ -727,7 +879,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             "snapshot", UUID.randomUUID().toString(), "system", "127.0.0.1", "", "", false, false);
         state.backend().call(snapshot).thenAccept(reply -> {
             if (!reply.status().equals("SNAPSHOT")) throw new IllegalStateException("Snapshot unavailable");
-            if(!Boolean.TRUE.equals(backendAvailable.getAndSet(true)))logger.info(state.messages().plain("console-backend-ready"));
+            if(!Boolean.TRUE.equals(backendAvailable.getAndSet(true)))statusLine(state.messages().plain("console-backend-ready"));
             state.admission().replaceGreen(reply.green());
             premiumNames = Set.copyOf(new HashSet<>(reply.premiumNames()));
             state.premiumTrust().replace(reply.premiumTrust(), System.currentTimeMillis());
@@ -745,15 +897,27 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             if (message instanceof MaintenanceMessage.Whitelist whitelist
                 && whitelist.serverId().equals(actualServer)) {
                 maintenanceWhitelists.replace(actualServer, whitelist.revision(), whitelist.entries());
+                if (mineguardLogNodes()) logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[~] mineguard » node {} whitelist={} rev={}"), actualServer, whitelist.entries().size(), whitelist.revision());
+                // A node that has not confirmed the current state (it restarted, or the proxy did) gets it again.
+                if (!Long.valueOf(maintenance.maintenance().revision()).equals(maintenanceAcknowledgements.get(actualServer)))
+                    sendMaintenance(source.getServer(), maintenance.maintenance());
             } else if (message instanceof MaintenanceMessage.Ack ack
                 && ack.serverId().equals(actualServer)
                 && ack.revision() == maintenance.maintenance().revision()) {
                 maintenanceAcknowledgements.put(actualServer, ack.revision());
+                if (mineguardLogNodes()) logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[+] mineguard » node {} ack rev={}"), actualServer, ack.revision());
             } else return;
             updateMaintenanceTopology();
         } catch (IllegalArgumentException malformed) {
             logger.warn(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[-] maintenance » malformed message ignored: {}"), actualServer);
         }
+    }
+
+    private void sendMaintenance(RegisteredServer server, MaintenanceState state) {
+        RuntimeState active = runtime;
+        if (active == null) return;
+        server.sendPluginMessage(MANAGEMENT_CHANNEL, MaintenanceCodec.encode(new MaintenanceMessage.State(
+            state.revision(), state.enabled(), wirePolicy(active.maintenancePolicy()), state.actor(), state.reason())));
     }
 
     private void broadcastMaintenance(MaintenanceState state) {
@@ -766,11 +930,32 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         updateMaintenanceTopology();
     }
 
+    private int lastAckedNodes = -1, lastConnectedNodes = -1, lastWhitelistSize = -1;
+
     private void updateMaintenanceTopology() {
         long revision = maintenance.maintenance().revision();
         int acknowledged = (int) maintenanceAcknowledgements.values().stream()
             .filter(value -> value == revision).count();
-        maintenance.updateTopology(maintenanceWhitelists.unionSize(), proxy.getAllServers().size(), acknowledged);
+        int connected = proxy.getAllServers().size();
+        int whitelistSize = maintenanceWhitelists.unionSize();
+        maintenance.updateTopology(whitelistSize, connected, acknowledged);
+        if (acknowledged != lastAckedNodes || connected != lastConnectedNodes || whitelistSize != lastWhitelistSize) {
+            lastAckedNodes = acknowledged; lastConnectedNodes = connected; lastWhitelistSize = whitelistSize;
+            if (mineguardLogNodes()) logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] mineguard » nodes acked={}/{} whitelist={} shield={}"),
+                acknowledged, connected, whitelistSize, maintenance.maintenance().enabled() ? "on" : "off");
+        }
+    }
+
+    private boolean mineguardLogNodes() {
+        RuntimeState state = runtime;
+        return state == null || state.config().mineGuard().logNodes();
+    }
+
+    private volatile boolean statusLogging = true;
+
+    /** Informational status lines, silenced by console-status: false. */
+    private void statusLine(String format, Object... args) {
+        if (statusLogging) logger.info(format, args);
     }
 
     private boolean maintenanceCommandAccess(Player player) {
@@ -842,8 +1027,8 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         state.sessions().get(connection).ifPresent(session ->
             state.authenticationGrace().invalidate(session.username(),session.address()));
         state.twoFactorRoutes().complete(connection).ifPresent(route ->
-            proxy.getServer(route.previousServer()).or(() -> proxy.getServer(state.config().defaultServer()))
-                .ifPresent(server -> player.createConnectionRequest(server).fireAndForget()));
+            handOff(player, proxy.getServer(route.previousServer()).isPresent()
+                ? route.previousServer() : state.config().defaultServer()));
     }
 
     private Component text(String key) {
@@ -1048,7 +1233,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             state.identities().get(target).ifPresent(authenticated::remove);
             state.authenticationGrace().invalidate(target.getUsername(), target.getRemoteAddress().getAddress());
             target.disconnect(text(target, "command-logout-kick"));
-            logger.info(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] logout   » {}  actor:{}"), target.getUsername(),
+            statusLine(ru.moonlightproject.dev.selene.core.ConsoleStyle.line("[*] logout   » {}  actor:{}"), target.getUsername(),
                 source instanceof Player actor ? actor.getUsername() : "console");
             source.sendMessage(state.messages().component("command-logout-done", VelocityMessages.player(target.getUsername())));
         }
@@ -1072,5 +1257,10 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         MaintenancePolicy maintenancePolicy,
         ProtectionState protection,
         MineGuardCoordinator mineGuard
-    ) {}
+    ) {
+        RuntimeState withMaintenancePolicy(MaintenancePolicy policy) {
+            return new RuntimeState(config, messages, backend, admission, attacks, sessions, authenticationGrace, identities,
+                premiumLookup, premiumTrust, twoFactorRoutes, relay, fork, policy, protection, mineGuard);
+        }
+    }
 }

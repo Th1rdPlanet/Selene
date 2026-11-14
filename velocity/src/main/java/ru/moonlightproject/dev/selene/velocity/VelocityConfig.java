@@ -78,7 +78,7 @@ record VelocityConfig(
         "per-ip-limit", "per-ip-window-seconds", "fork-enabled",
         "attack-auto", "attack-window-seconds", "attack-recovery-seconds",
         "mineguard-enabled", "mineguard-api-base", "mineguard-network-id", "mineguard-api-key-env",
-        "mineguard-timeout-millis", "mineguard-poll-seconds", "mineguard-recovery-seconds",
+        "mineguard-timeout-millis", "mineguard-poll-seconds", "mineguard-recovery-seconds", "mineguard-log-nodes",
         "attack-low-connections", "attack-medium-connections", "attack-strong-connections",
         "suspicious-ip-connections", "suspicious-ip-usernames",
         "failure-minimum-samples", "failure-ratio-low-percent", "failure-ratio-medium-percent",

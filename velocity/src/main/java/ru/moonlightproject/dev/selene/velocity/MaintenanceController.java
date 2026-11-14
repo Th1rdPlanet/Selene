@@ -33,6 +33,12 @@ final class MaintenanceController {
         return CompletableFuture.completedFuture(state);
     }
 
+    /** Restores a saved state at startup, without publishing it as a new change. */
+    synchronized void restore(boolean enabled, long revision, Instant changedAt, String actor, String reason) {
+        state = new MaintenanceState(enabled, Math.max(0, revision), changedAt, actor, reason,
+            state.whitelistSize(), state.connectedServers(), state.acknowledgedServers());
+    }
+
     synchronized void updateTopology(int whitelistSize, int connectedServers, int acknowledgedServers) {
         state = new MaintenanceState(state.enabled(), state.revision(), state.changedAt(), state.actor(), state.reason(),
             whitelistSize, connectedServers, acknowledgedServers);
