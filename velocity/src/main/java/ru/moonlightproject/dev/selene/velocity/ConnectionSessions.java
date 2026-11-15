@@ -112,6 +112,19 @@ final class ConnectionSessions {
         return true;
     }
 
+    /**
+     * Marks a session authenticated without a relay reply. The direct "begin" fast path for
+     * online-mode players completes in {@code acceptAuthentication}, which never passes through
+     * {@link #observeReply}; without this those players could not pass the authenticated-only
+     * relay gates (management grant, totp_* operations).
+     */
+    synchronized boolean markAuthenticated(UUID connectionId, UUID sessionId) {
+        if (!isCurrent(connectionId, sessionId)) return false;
+        awaitingSecondFactor.remove(connectionId);
+        authenticated.add(connectionId);
+        return true;
+    }
+
     synchronized boolean grantManagement(UUID connectionId, UUID sessionId, Duration lifetime) {
         if (!isCurrent(connectionId, sessionId) || !authenticated.contains(connectionId)
             || lifetime.isZero() || lifetime.isNegative() || lifetime.compareTo(Duration.ofHours(1)) > 0) {
