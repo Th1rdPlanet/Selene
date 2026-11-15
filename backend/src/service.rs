@@ -139,6 +139,59 @@ struct PendingTotp {
     secret: zeroize::Zeroizing<Vec<u8>>,
     expires: Instant,
 }
+const SESSION_SHARDS: usize = 16;
+/// Session ids are random UUIDs, so hashing spreads them evenly. A request pausing on
+/// storage I/O holds only its shard: the rest of the table keeps serving other sessions.
+pub(crate) struct SessionTable {
+    shards: Vec<Mutex<HashMap<String, Session>>>,
+    /// Exact table size; shard guards cannot be watched, so mutations report through here.
+    total: AtomicUsize,
+}
+impl SessionTable {
+    fn new() -> Self {
+        Self {
+            shards: (0..SESSION_SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            total: AtomicUsize::new(0),
+        }
+    }
+    fn note_inserted(&self) {
+        self.total.fetch_add(1, Ordering::AcqRel);
+    }
+    fn note_removed(&self, count: usize) {
+        self.total.fetch_sub(count, Ordering::AcqRel);
+    }
+    pub(crate) fn total(&self) -> usize {
+        self.total.load(Ordering::Acquire)
+    }
+    fn shard(&self, id: &str) -> &Mutex<HashMap<String, Session>> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        &self.shards[hasher.finish() as usize % SESSION_SHARDS]
+    }
+    pub(crate) fn lock_for<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = tokio::sync::MutexGuard<'a, HashMap<String, Session>>> {
+        self.shard(id).lock()
+    }
+    /// Pending and authenticated session counts; None while any shard is busy.
+    fn counts(&self) -> Option<(usize, usize, usize)> {
+        let mut total = 0;
+        let mut authenticated = 0;
+        let mut maintenance = 0;
+        for shard in &self.shards {
+            let guard = shard.try_lock().ok()?;
+            authenticated += guard.values().filter(|s| s.authenticated.is_some()).count();
+            maintenance += guard
+                .values()
+                .filter(|s| s.maintenance_revision > 0)
+                .count();
+            total += guard.len();
+        }
+        Some((total - authenticated, authenticated, maintenance))
+    }
+}
 struct TotpRuntime {
     policy: TotpPolicy,
     engine: TotpEngine,
@@ -147,7 +200,7 @@ struct TotpRuntime {
 }
 pub struct Service {
     storage: Storage,
-    pub(crate) sessions: Mutex<HashMap<String, Session>>,
+    pub(crate) sessions: SessionTable,
     tombstones: Mutex<Tombstones>,
     policy: Policy,
     workers: Arc<Semaphore>,
@@ -225,7 +278,7 @@ impl Service {
         );
         Ok(Self {
             storage: Storage::open(url).await?,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: SessionTable::new(),
             tombstones: Mutex::new(Tombstones::default()),
             workers: Arc::new(Semaphore::new(policy.password_workers)),
             password_waiting: AtomicUsize::new(0),
@@ -235,16 +288,7 @@ impl Service {
     }
     /// Pending and authenticated session counts for metrics; None while the table is busy.
     pub fn session_counts(&self) -> Option<(usize, usize, usize)> {
-        let sessions = self.sessions.try_lock().ok()?;
-        let authenticated = sessions
-            .values()
-            .filter(|s| s.authenticated.is_some())
-            .count();
-        let maintenance = sessions
-            .values()
-            .filter(|s| s.maintenance_revision > 0)
-            .count();
-        Some((sessions.len() - authenticated, authenticated, maintenance))
+        self.sessions.counts()
     }
     pub async fn handle(&self, mut r: Request) -> Reply {
         let id = r.session.clone();
@@ -306,7 +350,7 @@ impl Service {
         // meets a snapshot or another login is not refused; real overload still gets BUSY.
         let Ok(mut sessions) = tokio::time::timeout(
             Duration::from_millis(self.policy.busy_wait_millis),
-            self.sessions.lock(),
+            self.sessions.lock_for(&id),
         )
         .await
         else {
@@ -318,7 +362,11 @@ impl Service {
             .filter(|(_, session)| time >= session.expires)
             .map(|(id, _)| id.clone())
             .collect();
+        let before = sessions.len();
         sessions.retain(|_, session| time < session.expires);
+        if sessions.len() < before {
+            self.sessions.note_removed(before - sessions.len());
+        }
         let mut tombstones = self.tombstones.lock().await;
         tombstones.prune(time);
         for expired_id in expired {
@@ -328,7 +376,7 @@ impl Service {
             return Reply::status("EXPIRED", &id);
         }
         if r.op == "begin" && !sessions.contains_key(&id) {
-            if sessions.len() >= self.policy.session_capacity {
+            if self.sessions.total() >= self.policy.session_capacity {
                 return Reply::status("BUSY", &id);
             }
             if r.maintenance_revision > 0
@@ -388,6 +436,7 @@ impl Service {
                     password_busy: false,
                 },
             );
+            self.sessions.note_inserted();
         }
         if r.op == "close" {
             let Some(s) = sessions.get(&id) else {
@@ -396,7 +445,9 @@ impl Service {
             if s.name != r.username || s.ip != r.ip {
                 return Reply::status("INVALID_REQUEST", &id);
             }
-            sessions.remove(&id);
+            if sessions.remove(&id).is_some() {
+                self.sessions.note_removed(1);
+            }
             remember_tombstone(&mut tombstones, id.clone(), time, &self.policy);
             return Reply::status("CLOSED", &id);
         }
@@ -546,7 +597,7 @@ impl Service {
         let account_name = s.name.clone();
         drop(sessions);
         let account_result = self.storage.account(&account_name).await;
-        let mut sessions = self.sessions.lock().await;
+        let mut sessions = self.sessions.lock_for(&id).await;
         let time = Instant::now();
         let Some(s) = sessions.get_mut(&id).filter(|session| {
             session.password_busy
@@ -653,7 +704,7 @@ impl Service {
                 match waited {
                     Ok(Ok(permit)) => permit,
                     _ => {
-                        let mut sessions = self.sessions.lock().await;
+                        let mut sessions = self.sessions.lock_for(&id).await;
                         if let Some(s) = sessions.get_mut(&id).filter(|session| {
                             session.password_busy && session.password_flight == password_flight
                         }) {
@@ -694,7 +745,7 @@ impl Service {
             }),
         )
         .await;
-        let mut sessions = self.sessions.lock().await;
+        let mut sessions = self.sessions.lock_for(&id).await;
         let time = Instant::now();
         let Some(s) = sessions.get_mut(&id).filter(|session| {
             session.password_busy
