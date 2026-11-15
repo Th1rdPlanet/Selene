@@ -75,12 +75,12 @@ public final class SeleneVelocityPlugin implements SeleneApi {
     private final Map<String, Long> maintenanceAcknowledgements = new ConcurrentHashMap<>();
     private final Set<UUID> authenticated = ConcurrentHashMap.newKeySet();
     private final Set<UUID> onlineProofConnections = ConcurrentHashMap.newKeySet();
-    private final Set<String> trustedPremiumAdmissions = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> trustedPremiumAdmissions = new ConcurrentHashMap<>();
     /** Offline accounts whose client proved a licence; switched to premium after the password. */
     private final Map<String, Long> premiumUpgrades = new ConcurrentHashMap<>();
     /** name|ip of licence claims that were sent to Mojang; still present means the attempt failed. */
     private final Map<String, Long> licenceClaims = new ConcurrentHashMap<>();
-    private final Map<String, Long> maintenanceAdmissions = new ConcurrentHashMap<>();
+    private final Map<String, Admission> maintenanceAdmissions = new ConcurrentHashMap<>();
     /** Authenticated players held on the auth server, mapped to the server they wait for. */
     private final Map<UUID, String> parkedPlayers = new ConcurrentHashMap<>();
     private final Set<UUID> acknowledgedSessionTokens = ConcurrentHashMap.newKeySet();
@@ -372,6 +372,9 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                 refreshSnapshot();
                 proxy.getScheduler().buildTask(this, this::refreshSnapshot)
                     .repeat(30, TimeUnit.SECONDS).schedule();
+                // Abandoned pre-logins otherwise accumulate admissions and claims forever.
+                proxy.getScheduler().buildTask(this, this::sweepExpiredAdmissions)
+                    .repeat(60, TimeUnit.SECONDS).schedule();
                 statusLine(messages.plain("console-ready",VelocityMessages.literal("auth",config.authServer()),VelocityMessages.literal("target",config.defaultServer()),VelocityMessages.literal("current",runtime.protection().level().name())));
             } catch (Exception error) {
                 String reason=error.getMessage()==null?error.getClass().getSimpleName():error.getMessage();
@@ -412,7 +415,8 @@ public final class SeleneVelocityPlugin implements SeleneApi {
                     event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
                         Component.text("Server is in maintenance mode")));
                 } else {
-                    maintenanceAdmissions.put(premiumAdmissionKey(username, ip), maintenanceState.revision());
+                    maintenanceAdmissions.put(premiumAdmissionKey(username, ip),
+                        new Admission(maintenanceState.revision(), now + 300_000L));
                     event.setResult(premium
                         ? PreLoginEvent.PreLoginComponentResult.forceOnlineMode()
                         : PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
@@ -436,7 +440,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         }
         if (state.premiumTrust().trusted(username, event.getConnection().getRemoteAddress().getAddress(),
             now / 1000, now)) {
-            trustedPremiumAdmissions.add(premiumAdmissionKey(username, ip));
+            trustedPremiumAdmissions.put(premiumAdmissionKey(username, ip), now + 600_000L);
             event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
             return null;
         }
@@ -510,7 +514,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
         if (state == null) return;
         Player player = event.getPlayer();
         String ip = player.getRemoteAddress().getAddress().getHostAddress();
-        boolean trustedPremium = trustedPremiumAdmissions.remove(premiumAdmissionKey(player.getUsername(), ip));
+        boolean trustedPremium = trustedPremiumAdmissions.remove(premiumAdmissionKey(player.getUsername(), ip)) != null;
         // The online handshake succeeded, so this licence claim did not fail.
         if (player.isOnlineMode()) licenceClaims.remove(player.getUsername().toLowerCase(Locale.ROOT) + "|" + ip);
         long now = System.currentTimeMillis();
@@ -523,8 +527,9 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             player.getUsername(),player.getRemoteAddress().getAddress(),profile);
         MaintenanceState activeMaintenance = maintenance.maintenance();
         boolean maintenanceSession = activeMaintenance.enabled();
-        Long admittedRevision = maintenanceAdmissions.remove(premiumAdmissionKey(player.getUsername(), ip));
-        if (maintenanceSession && (admittedRevision == null || admittedRevision != activeMaintenance.revision())) {
+        Admission admission = maintenanceAdmissions.remove(premiumAdmissionKey(player.getUsername(), ip));
+        if (maintenanceSession && (admission == null || admission.revision() != activeMaintenance.revision()
+            || admission.deadline() < now)) {
             player.disconnect(Component.text("Server is in maintenance mode"));
             return;
         }
@@ -767,6 +772,7 @@ public final class SeleneVelocityPlugin implements SeleneApi {
             !session.premium()&&!session.passwordTrusted(),session.captchaRequired(),
             reply.totpEnabled()&&!session.totpTrusted());
         authenticated.add(connection.get());
+        state.sessions().markAuthenticated(connection.get(), session.id());
         Long upgrade = premiumUpgrades.remove(session.username().toLowerCase(Locale.ROOT));
         if (upgrade != null && upgrade > System.currentTimeMillis() && session.premium()) {
             finishPremiumUpgrade(state, player, session);
@@ -985,6 +991,17 @@ public final class SeleneVelocityPlugin implements SeleneApi {
 
     private static String premiumAdmissionKey(String username, String ip) {
         return username.toLowerCase(Locale.ROOT) + '\0' + ip;
+    }
+
+    /** A pre-login admission with its expiry; entries whose player never reached postLogin are swept. */
+    private record Admission(long revision, long deadline) {}
+
+    private void sweepExpiredAdmissions() {
+        long now = System.currentTimeMillis();
+        licenceClaims.values().removeIf(deadline -> deadline <= now);
+        premiumUpgrades.values().removeIf(deadline -> deadline <= now);
+        trustedPremiumAdmissions.values().removeIf(deadline -> deadline <= now);
+        maintenanceAdmissions.values().removeIf(admission -> admission.deadline() <= now);
     }
 
     private void beginTwoFactor(Player player, TwoFactorRoutes.Action action) {
