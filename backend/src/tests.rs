@@ -206,7 +206,7 @@ async fn correct_captcha_and_premium_gate() {
     assert_eq!(s.handle(r.clone()).await.status, "CAPTCHA");
     r.answer = s
         .sessions
-        .lock()
+        .lock_for(&r.session)
         .await
         .get(&r.session)
         .unwrap()
@@ -277,8 +277,12 @@ async fn expiry_and_trust_require_elapsed_authenticated_time() {
     let s = service().await;
     let mut r = request("begin");
     s.handle(r.clone()).await;
-    s.sessions.lock().await.get_mut(&r.session).unwrap().expires =
-        tokio::time::Instant::now() - std::time::Duration::from_secs(1);
+    s.sessions
+        .lock_for(&r.session)
+        .await
+        .get_mut(&r.session)
+        .unwrap()
+        .expires = tokio::time::Instant::now() - std::time::Duration::from_secs(1);
     r.op = "register".into();
     assert_eq!(s.handle(r.clone()).await.status, "EXPIRED");
     r.session = uuid::Uuid::new_v4().to_string();
@@ -288,7 +292,7 @@ async fn expiry_and_trust_require_elapsed_authenticated_time() {
     r.op = "trust".into();
     assert_eq!(s.handle(r.clone()).await.status, "INVALID_REQUEST");
     s.sessions
-        .lock()
+        .lock_for(&r.session)
         .await
         .get_mut(&r.session)
         .unwrap()
@@ -352,7 +356,7 @@ async fn capacity_and_close_tombstones_fail_closed() {
     assert_eq!(s.handle(r).await.status, "EXPIRED");
     let replacement = request("begin");
     assert_eq!(s.handle(replacement).await.status, "REGISTER");
-    assert_eq!(s.sessions.lock().await.len(), 1);
+    assert_eq!(s.sessions.total(), 1);
 }
 
 #[tokio::test]
@@ -382,8 +386,12 @@ async fn password_completion_after_session_expiry_cannot_register() {
     let s = service().await;
     let mut r = request("begin");
     s.handle(r.clone()).await;
-    s.sessions.lock().await.get_mut(&r.session).unwrap().expires =
-        tokio::time::Instant::now() + std::time::Duration::from_millis(1);
+    s.sessions
+        .lock_for(&r.session)
+        .await
+        .get_mut(&r.session)
+        .unwrap()
+        .expires = tokio::time::Instant::now() + std::time::Duration::from_millis(1);
     r.op = "register".into();
     assert_eq!(s.handle(r.clone()).await.status, "EXPIRED");
     r.op = "profile".into();
